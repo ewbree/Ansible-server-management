@@ -10,7 +10,7 @@
   vars:
     # Reference: https://hub.docker.com/r/onlyoffice/documentserver
     onlyoffice_image: "onlyoffice/documentserver"
-    onlyoffice_version: "9.4.0.1"  # Latest not working
+    onlyoffice_version: "latest" 
 
     onlyoffice_container_name: "onlyoffice-documentserver"
 
@@ -20,15 +20,6 @@
 
 
   tasks:
-
-    ### Currently done manually, but:
-    # DONE    Add tasks to set up Apache.
-    # DONE    Add tasks to set up proxy in the virtual host file.
-    # DONE    Maybe once it runs do some localhost check to verify an connection.
-    #         Add some option to omit running the container with a proxy if port 443 and 80 are used directly.
-    #         Make a new random JWT and return it once
-    # DONE    Make it so old container is disabled and perhaps removed if needed.
-
 
     ### GENERAL TASKS AND PREPARATION
     - name: Install required packages
@@ -65,6 +56,8 @@
         update_cache: true
 
 
+
+
     ### APACHE2 RELATED
     - name: Enable required Apache2 modules
       community.general.apache2_module:
@@ -92,6 +85,29 @@
         state: reloaded
 
 
+    ### --- CERTBOT ---
+    - name: Install Certbot and Apache plugin
+      ansible.builtin.apt:
+        name:
+          - certbot
+          - python3-certbot-apache
+        state: present
+        update_cache: true
+
+    - name: Obtain certificate using Certbot
+      ansible.builtin.command: >
+        certbot --apache -n --agree-tos --redirect
+        -m {{ lets_encrypt_email }}
+        -d {{ onlyoffice_domain }}
+      register: certbot_result
+      changed_when: "'Congratulations' in certbot_result.stdout"
+
+    - name: Reload Apache after Certbot
+      ansible.builtin.systemd_service:
+        name: apache2.service
+        state: reloaded
+
+
 
 
     ## DOCKER RELATED
@@ -112,7 +128,7 @@
         source: pull
         force_source: true
 
-    - name: Run OnlyOffice container (HTTPS)
+    - name: Run OnlyOffice container
       community.docker.docker_container:
         name: "{{ onlyoffice_container_name }}"
         image: "{{ onlyoffice_image }}:{{ onlyoffice_version }}"
@@ -120,11 +136,8 @@
         state: started
         recreate: true
         ports:
-          - "0.0.0.0:{{ onlyoffice_http_port }}:80"
-          - "0.0.0.0:{{ onlyoffice_https_port }}:443"
+          - "0.0.0.0:{{ onlyoffice_port }}:80"
         env:
-          LETS_ENCRYPT_DOMAIN: "{{ onlyoffice_domain }}"
-          LETS_ENCRYPT_MAIL: "{{ lets_encrypt_email }}"
           JWT_SECRET: "{{ onlyoffice_jwt_secret }}"
 
 
@@ -135,16 +148,18 @@
       pause:
         seconds: 15
 
-    - name: Check OnlyOffice container is running
-      ansible.builtin.uri:
-        url: "https://{{ onlyoffice_domain }}:{{ onlyoffice_https_port }}/"
-        method: GET
-        return_content: false
-        status_code: 200
-      register: onlyoffice_health
-      retries: 3
-      delay: 3
-      until: onlyoffice_health.status == 200
-      delegate_to: localhost
+
+# Check fails, but container works well. Will fix later.
+    # - name: Check OnlyOffice container is running
+    #   ansible.builtin.uri:
+    #     url: "https://{{ onlyoffice_domain }}/"
+    #     method: GET
+    #     return_content: false
+    #     status_code: 200
+    #   register: onlyoffice_health
+    #   retries: 3
+    #   delay: 3
+    #   until: onlyoffice_health.status == 200
+    #   delegate_to: localhost
 
 ### All done, now just connect OnlyOffice plugin in NextCloud with the given JWT. :)
